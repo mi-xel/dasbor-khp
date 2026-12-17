@@ -1507,7 +1507,7 @@ with st.container(border=True):
         (main_df["catatan_presensi"] != "Lengkap") | (main_df["is_suspicious"] == True)
     ].copy()
 
-        if not df_anomali.empty:
+    if not df_anomali.empty:
         df_anomali = df_anomali.sort_values(
             by=["is_suspicious", "tanggal"], ascending=[False, False]
         )
@@ -2100,3 +2100,4 @@ with st.container(border=True):
                 st.error(f"Gagal menerapkan jadwal ke server: {err}")
 
 st.caption("Kedai Hitam Putih • Asah 2026")
+```[cite: 14, 18, 19]
