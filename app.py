@@ -828,7 +828,41 @@ def render_khp_alasan_html(df_alasan):
         + "".join(rows_html)
         + '</tbody></table></div>'
     )
+def render_khp_anomali_html(df_anomali):
+    rows_html = []
+    for _, row in df_anomali.iterrows():
+        emp = html.escape(str(row.get("karyawan", "-")))
+        tgl = html.escape(str(row.get("tanggal", "-")))
+        shift = html.escape(str(row.get("shift", "-")))
+        catatan = str(row.get("catatan_presensi", "-"))
+        alasan_ai = str(row.get("ai_reasons_clean", "Normal"))
+        is_sus = bool(row.get("is_suspicious", False))
 
+        badge_text = alasan_ai if is_sus or alasan_ai != "Normal" else catatan
+        pill_cls = "warn" if (is_sus or catatan == "Anomali waktu keluar") else "ok"
+
+        rows_html.append(
+            f"<tr>"
+            f"<td><span class='khp-emp-name'>{emp}</span></td>"
+            f"<td>{tgl} ({shift})</td>"
+            f"<td>{html.escape(catatan)}</td>"
+            f"<td><span class='khp-pill {pill_cls}'>{html.escape(badge_text)}</span></td>"
+            f"</tr>"
+        )
+
+    return (
+        "<div class='khp-table-wrap'>"
+        "<table class='khp-table alasan-list'>"
+        "<thead><tr>"
+        "<th>Karyawan</th>"
+        "<th>Tanggal &amp; Shift</th>"
+        "<th>Catatan Presensi</th>"
+        "<th>Status / Alasan AI</th>"
+        "</tr></thead>"
+        "<tbody>"
+        + "".join(rows_html)
+        + "</tbody></table></div>"
+    )
 
 # GATHERING: WRANGLING + ASSESSING + CLEANING (LIVE API + DYNAMIC RULES)
 @st.cache_data(ttl=120)
@@ -1466,6 +1500,39 @@ with st.container(border=True):
 
     st.markdown("<div style='height: 0.95rem;'></div>", unsafe_allow_html=True)
 
+
+
+    # RINGKASAN ANOMALI & PRESENSI BELUM LENGKAP (HANYA TAMPIL JIKA ADA)
+    df_anomali = main_df[
+        (main_df["catatan_presensi"] != "Lengkap") | (main_df["is_suspicious"] == True)
+    ].copy()
+
+        if not df_anomali.empty:
+        df_anomali = df_anomali.sort_values(
+            by=["is_suspicious", "tanggal"], ascending=[False, False]
+        )
+        n_belum_keluar = int((df_anomali["catatan_presensi"] == "Belum presensi keluar").sum())
+        n_anomali_waktu = int((df_anomali["catatan_presensi"] == "Anomali waktu keluar").sum())
+        n_suspicious = int((df_anomali["is_suspicious"] == True).sum())
+
+        st.markdown("<div style='height: 0.95rem;'></div>", unsafe_allow_html=True)
+        with st.container(border=True):
+            st.markdown(
+                f"<div class='chart-header-box' style='min-height:auto; margin-bottom:0.45rem;'>"
+                f"<div class='chart-title'>Anomali &amp; Presensi Belum Lengkap</div>"
+                f"<div class='chart-subtitle'>"
+                f"Belum presensi keluar: <strong>{n_belum_keluar}</strong> · "
+                f"Anomali waktu keluar: <strong>{n_anomali_waktu}</strong> · "
+                f"Ditandai mencurigakan: <strong>{n_suspicious}</strong>"
+                f"</div></div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown(render_khp_anomali_html(df_anomali.head(5)), unsafe_allow_html=True)
+
+            if len(df_anomali) > 5:
+                with st.expander(f"Lihat semua catatan anomali ({len(df_anomali)} baris)"):
+                    st.markdown(render_khp_anomali_html(df_anomali), unsafe_allow_html=True)
+                    
     # TREN MINGGUAN HADIR & TERLAMBAT PER SHIFT
     tren_pekan = (
         pd.crosstab([main_df["pekan"], main_df["shift"]], main_df["status"], normalize="index") * 100
