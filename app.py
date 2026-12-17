@@ -2100,4 +2100,4 @@ with st.container(border=True):
                 st.error(f"Gagal menerapkan jadwal ke server: {err}")
 
 st.caption("Kedai Hitam Putih • Asah 2026")
-```[cite: 14, 18, 19]
+
