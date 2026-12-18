@@ -347,7 +347,7 @@ div[data-baseweb="tag"] {{
 
 div[data-testid="stMultiSelect"] [data-baseweb="tag"] span,
 div[data-testid="stMultiSelect"] [data-baseweb="tag"] div,
-div[data-baseweb="select"] [data-baseweb="tag"] span,
+div[data-testid="stMultiSelect"] [data-baseweb="tag"] span,
 [data-baseweb="tag"] span,
 [data-baseweb="tag"] * {{
     color: {TAG_TEXT} !important;
@@ -612,6 +612,16 @@ div[data-baseweb="select"] {{
     font-variant-numeric: tabular-nums;
     font-weight: 400;
     text-align: center;
+}}
+
+.khp-preflight-bar {{
+    font-size: 0.83rem;
+    color: {TEXT_MUTE};
+    background-color: {TBL_HEAD_BG};
+    border: 1px solid {BORDER_LINE};
+    border-radius: 10px;
+    padding: 0.55rem 0.85rem;
+    margin: 0.65rem 0 0.45rem 0;
 }}
 
 /* Tombol Unduh CSV & Terapkan Jadwal agar selaras dengan tema Light / Dark */
@@ -975,6 +985,19 @@ def load_and_wrangle_khp_data():
     return df_bersih, df_karyawan, df_shift, pengajuan_clean
 
 
+@st.cache_data(ttl=120)
+def get_active_rules_summary():
+    raw = fetch_khp_tables()
+    rules = raw.get("rules") or {}
+    return {
+        "tol_min": int(rules.get("late_tolerance_min", 20)),
+        "step_min": max(1, int(rules.get("late_step_min", 10))),
+        "step_fine": int(rules.get("late_step_fine", 5000)),
+        "absent_min": int(rules.get("late_absent_min", 60)),
+        "alpa_penalty": int(rules.get("rejected_leave_penalty", 25000)),
+    }
+
+
 def build_rekap_gaji(df_bersih_f, df_karyawan, df_pengajuan):
     potongan_bulanan = (
         df_bersih_f.groupby(["bulan", "karyawan"])
@@ -1270,6 +1293,7 @@ def generate_fair_monthly_roster(
 # DATA
 try:
     df_bersih_all, df_karyawan_all, df_shift_all, df_pengajuan_all = load_and_wrangle_khp_data()
+    active_rules = get_active_rules_summary()
 except Exception as e:
     st.error(f"Gagal memuat sumber data relasional: {e}")
     st.stop()
@@ -1411,11 +1435,16 @@ with st.container(border=True):
     tgl_min = pd.to_datetime(main_df["tanggal"]).min().strftime("%d %b %Y")
     tgl_max = pd.to_datetime(main_df["tanggal"]).max().strftime("%d %b %Y")
     emp_label = f" | Karyawan: {', '.join(selected_emps)}" if selected_emps else " | Seluruh Karyawan"
+    rules_badge = (
+        f"Aturan aktif: toleransi {active_rules['tol_min']} mnt, "
+        f"denda {format_full_idr(active_rules['step_fine'])}/{active_rules['step_min']} mnt, "
+        f"penalti {format_full_idr(active_rules['alpa_penalty'])}"
+    )
 
     header_placeholder.markdown(f"""
     <div>
         <div class="dashboard-title">Dasbor Kedai Hitam Putih</div>
-        <div class="reporting-period">Periode Operasional: {tgl_min} – {tgl_max}{emp_label}</div>
+        <div class="reporting-period">Periode Operasional: {tgl_min} – {tgl_max}{emp_label} • {rules_badge}</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1479,7 +1508,7 @@ with st.container(border=True):
             st.markdown("""
             <div class="chart-header-box">
                 <div class="chart-title">Tren Mingguan Persentase Hadir per Shift</div>
-                <div class="chart-subtitle">Perbandingan Ketepatan jam masuk Shift Pagi vs Malam</div>
+                <div class="chart-subtitle">Perbandingan Ketepatan jam masuk Shift Pagi vs Malam (pekan kosong tidak ditarik ke 0%)</div>
             </div>
             """, unsafe_allow_html=True)
 
@@ -1487,7 +1516,7 @@ with st.container(border=True):
             style_clean_axes(ax, grid_axis="y")
 
             if "hadir" in tren_pekan.columns:
-                hadir_unstack = tren_pekan["hadir"].unstack().fillna(0)
+                hadir_unstack = tren_pekan["hadir"].unstack()
                 hadir_unstack.index = [f"Mgg {i+1}" for i in range(len(hadir_unstack))]
                 palette_shift = {"Pagi": GREEN_MAIN, "Malam": BLUE_MAIN}
                 for sh in hadir_unstack.columns:
@@ -1526,6 +1555,7 @@ with st.container(border=True):
             st.markdown("""
             <div class="chart-header-box">
                 <div class="chart-title">Tren Mingguan Persentase Terlambat</div>
+                <div class="chart-subtitle">Pekan tanpa data tidak dipaksa turun ke 0%</div>
             </div>
             """, unsafe_allow_html=True)
 
@@ -1533,7 +1563,7 @@ with st.container(border=True):
             style_clean_axes(ax, grid_axis="y")
 
             if "terlambat" in tren_pekan.columns:
-                telat_unstack = tren_pekan["terlambat"].unstack().fillna(0)
+                telat_unstack = tren_pekan["terlambat"].unstack()
                 telat_unstack.index = [f"Mgg {i+1}" for i in range(len(telat_unstack))]
                 palette_telat = {"Pagi": YELLOW_MAIN, "Malam": BLUE_MAIN}
                 for sh in telat_unstack.columns:
@@ -1728,10 +1758,10 @@ with st.container(border=True):
 
     with r4_col1:
         with st.container(border=True):
-            st.markdown("""
+            st.markdown(f"""
             <div class="chart-header-box">
                 <div class="chart-title">Komposisi Total Potongan Gaji per Bulan</div>
-                <div class="chart-subtitle">Proporsi denda terlambat, potongan gaji harian, penalti, dan kasbon</div>
+                <div class="chart-subtitle">Dihitung s.d. {tgl_max} (bulan berjalan bisa terlihat tinggi jika sisa hari belum ada absen)</div>
             </div>
             """, unsafe_allow_html=True)
 
@@ -1798,9 +1828,10 @@ with st.container(border=True):
 
     with r4_col2:
         with st.container(border=True):
-            st.markdown("""
+            st.markdown(f"""
             <div class="chart-header-box">
                 <div class="chart-title">Akumulasi Potongan &amp; Kasbon per Karyawan</div>
+                <div class="chart-subtitle">Batas evaluasi s.d. {tgl_max}</div>
             </div>
             """, unsafe_allow_html=True)
 
@@ -1961,11 +1992,13 @@ with st.container(border=True):
 
     # Tabel Alasan Rekomendasi
     alasan_rows = []
+    tot_kerja_list = []
     for emp_name, row_vals in df_grid_reco.iterrows():
         vals = row_vals.tolist()
         n_p = vals.count("P")
         n_m = vals.count("M")
         n_off = vals.count("—")
+        tot_kerja_list.append(n_p + n_m)
         pola_list = profiles_all[emp_name]["alasan_pola"]
 
         alasan_rows.append({
@@ -1991,6 +2024,7 @@ with st.container(border=True):
 
     final_rows_export = []
     items_to_push = []
+    missing_shift_mapping = 0
 
     for emp_name, row_vals in df_grid_reco.iterrows():
         uid = emp_id_lookup.get(emp_name, "")
@@ -2004,12 +2038,34 @@ with st.container(border=True):
                     "work_date": tgl_kerja,
                     "shift": nama_shift,
                 })
-                if uid and shift_id_lookup.get(nama_shift):
+                sid = shift_id_lookup.get(nama_shift)
+                if uid and sid:
                     items_to_push.append({
                         "userId": uid,
                         "date": tgl_kerja,
-                        "shiftId": shift_id_lookup[nama_shift],
+                        "shiftId": sid,
                     })
+                else:
+                    missing_shift_mapping += 1
+
+    # Pre-flight check 1 baris sebelum push jadwal
+    total_p_slot = int(df_alasan_summary["Pagi (P)"].sum()) if not df_alasan_summary.empty else 0
+    total_m_slot = int(df_alasan_summary["Malam (M)"].sum()) if not df_alasan_summary.empty else 0
+    selisih_beban = (max(tot_kerja_list) - min(tot_kerja_list)) if tot_kerja_list else 0
+    status_mapping = (
+        "siap kirim"
+        if missing_shift_mapping == 0 and len(items_to_push) > 0
+        else f"peringatan: {missing_shift_mapping} slot belum ter-mapping"
+    )
+    st.markdown(
+        f"<div class='khp-preflight-bar'>"
+        f"<strong>Cek sebelum kirim:</strong> {len(items_to_push)} slot siap "
+        f"(Pagi: {total_p_slot}, Malam: {total_m_slot}) · "
+        f"Selisih hari kerja antar-karyawan: {selisih_beban} hari · "
+        f"Status API: {status_mapping}"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
 
     df_export_csv = pd.DataFrame(final_rows_export)
     csv_bytes = df_export_csv.to_csv(index=False).encode("utf-8")
@@ -2028,6 +2084,7 @@ with st.container(border=True):
             try:
                 push_recommended_schedules(items_to_push)
                 load_and_wrangle_khp_data.clear()
+                get_active_rules_summary.clear()
                 st.success(f"Jadwal {target_bulan_nama} {target_tahun} ({len(items_to_push)} shift) berhasil diterapkan ke aplikasi!")
             except Exception as err:
                 st.error(f"Gagal menerapkan jadwal ke server: {err}")
